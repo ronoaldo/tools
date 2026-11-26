@@ -1,31 +1,40 @@
 #!/bin/bash
 
-_ORIG_PS1="${PS1}"
+_ORIG_PS1="${PS1:-}"
 
 # Returns a gcloud property by section and name.
 # Could parse it from "gcloud config list" output, but invoking gcloud on
-# each prompt is impractically slow currently.  Use custom Python for now.
+# each prompt is impractically slow currently. Parse the INI file with awk.
 function __get_gcloud_config_property () {
-  # CD to the root directory so we don't pick up unexpected python modules.
-  CUR_DIR=`pwd`
-  CLOUDSDK_CONFIG="$HOME/.config/gcloud"
-  cd /
+  local gcloud_dir="${CLOUDSDK_CONFIG:-$HOME/.config/gcloud}"
+  local section="$1"
+  local property="$2"
+  local active_config
+  active_config="$(tr -d '[:space:]' < "$gcloud_dir/active_config" 2>/dev/null || true)"
+  [ -n "$active_config" ] || active_config="default"
+  local config_path="$gcloud_dir/configurations/config_${active_config}"
+  [ -f "$config_path" ] || return 0
 
-  SECTION=\'$1\'
-  PROPERTY=\'$2\'
-  ACTIVE_CONFIG=`cat $CLOUDSDK_CONFIG/active_config 2>/dev/null`
-  python3 <<EOF
-import configparser as cp
-try:
-  config_path = '$CLOUDSDK_CONFIG' + '/configurations/config_' + '$ACTIVE_CONFIG'
-  config = cp.ConfigParser()
-  config.read(config_path)
-  print(config.get($SECTION, $PROPERTY))
-except Exception as e:
-  print("")
-EOF
-
-  cd "$CUR_DIR"
+  awk -v sec="[$section]" -v k="$property" '
+    /^[[:space:]]*\[/ {
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+      in_sec = ($0 == sec)
+      next
+    }
+    in_sec && /^[[:space:]]*[^#;]/ {
+      idx = index($0, "=")
+      if (idx > 0) {
+        lhs = substr($0, 1, idx - 1)
+        rhs = substr($0, idx + 1)
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", lhs)
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", rhs)
+        if (lhs == k) {
+          print rhs
+          exit
+        }
+      }
+    }
+  ' "$config_path"
 }
 
 _RESET="\033[0m"

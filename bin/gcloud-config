@@ -1,0 +1,555 @@
+#!/bin/bash
+#
+# gcloud-config - gerencia perfis isolados de configuração e ADC do gcloud.
+#
+# Cada perfil vive em seu próprio diretório sob ~/.config/gcloud-profiles/<nome>,
+# isolando configurations, credentials.db e application_default_credentials.json.
+# O diretório padrão ~/.config/gcloud passa a ser um symlink para o perfil
+# global ativo ("activate"), enquanto sessões individuais podem usar outro
+# perfil em paralelo via CLOUDSDK_CONFIG ("use" ou "exec").
+#
+# Copyright 2026 Ronoaldo JLP (http://www.ronoaldo.net)
+# Licensed under the Apache License, Version 2.0.
+
+set -euo pipefail
+
+GCLOUD_CONFIG_LINK="${GCLOUD_CONFIG_LINK:-$HOME/.config/gcloud}"
+GCLOUD_PROFILES_DIR="${GCLOUD_PROFILES_DIR:-$HOME/.config/gcloud-profiles}"
+GCLOUD_CONFIG_RC="${GCLOUD_CONFIG_RC:-$HOME/.bashrc}"
+
+die() {
+	echo "gcloud-config: $*" >&2
+	exit 1
+}
+
+warn() {
+	echo "gcloud-config: aviso: $*" >&2
+}
+
+usage() {
+	cat <<'EOF'
+gcloud-config - Gerenciador de perfis isolados do gcloud (CLI + ADC)
+
+Uso:
+  gcloud-config <comando> [argumentos...]
+
+Comandos:
+  init [nome]
+      Inicializa ~/.config/gcloud-profiles e migra o ~/.config/gcloud atual
+      para o perfil informado (padrão: default), substituindo-o por um symlink.
+
+  create <nome> [--project ID] [--region REGIAO] [--no-login]
+      Cria um novo perfil isolado, executa "gcloud auth login --update-adc"
+      (exceto com --no-login) e aplica projeto/região opcionais.
+
+  activate <nome>
+      Troca o perfil GLOBAL ativo atualizando atomicamente ~/.config/gcloud.
+      Afeta novos terminais, IDEs, Antigravity e qualquer processo sem
+      CLOUDSDK_CONFIG definido.
+
+  use <nome | --global>
+      Ativa o perfil SOMENTE no shell atual exportando CLOUDSDK_CONFIG
+      (requer a função de shell instalada via "--configure" ou "shell-init").
+      Use "--global" (ou sem argumentos) para voltar a seguir o perfil global.
+
+  exec <nome> [--] <comando...>
+      Executa um comando pontual com CLOUDSDK_CONFIG apontando para o perfil,
+      sem alterar o perfil global nem o shell atual.
+
+  login [nome] [args...]
+      Executa "gcloud auth login --update-adc" para o perfil informado (ou
+      para o perfil efetivo atual), renovando CLI e ADC em um único login.
+
+  list
+      Lista todos os perfis, destacando o global ativo (*), o override do
+      shell atual (>), conta, projeto e presença de ADC.
+
+  current [--short]
+      Exibe o perfil efetivo atual e sua origem (shell ou global).
+
+  env [nome | --global]
+      Imprime os comandos shell (export/unset CLOUDSDK_CONFIG) para eval.
+
+  delete <nome> [--force]
+      Remove um perfil inativo (recusa remover o perfil global ou do shell).
+
+  shell-init
+      Imprime a função shell necessária para o subcomando "use".
+
+  --configure
+      Adiciona a inicialização da função shell ao ~/.bashrc.
+
+  -h, --help
+      Exibe esta ajuda.
+
+Variáveis de ambiente:
+  GCLOUD_PROFILES_DIR  Diretório dos perfis (padrão: ~/.config/gcloud-profiles)
+  GCLOUD_CONFIG_LINK   Caminho do symlink global (padrão: ~/.config/gcloud)
+EOF
+}
+
+validate_name() {
+	local name="${1:-}"
+	[ -n "$name" ] || die "informe o nome do perfil."
+	if [[ ! "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
+		die "nome de perfil inválido: '$name' (use apenas letras, números, '.', '_' e '-')."
+	fi
+}
+
+resolve_path() {
+	readlink -f "$1" 2>/dev/null || true
+}
+
+profile_dir() {
+	printf '%s/%s\n' "${GCLOUD_PROFILES_DIR%/}" "$1"
+}
+
+profile_name_from_path() {
+	local target base prefix
+	target="$(resolve_path "$1")"
+	prefix="$(resolve_path "$GCLOUD_PROFILES_DIR")"
+	if [ -n "$target" ] && [ -n "$prefix" ] && [[ "$target" == "$prefix"/* ]]; then
+		base="${target#"$prefix"/}"
+		if [[ "$base" != */* ]]; then
+			printf '%s\n' "$base"
+			return 0
+		fi
+	fi
+	return 1
+}
+
+global_profile_name() {
+	if [ -L "$GCLOUD_CONFIG_LINK" ]; then
+		profile_name_from_path "$GCLOUD_CONFIG_LINK" || true
+	fi
+}
+
+shell_profile_name() {
+	if [ -n "${CLOUDSDK_CONFIG:-}" ]; then
+		profile_name_from_path "$CLOUDSDK_CONFIG" || true
+	fi
+}
+
+require_initialized() {
+	if [ -e "$GCLOUD_CONFIG_LINK" ] && [ ! -L "$GCLOUD_CONFIG_LINK" ]; then
+		die "$GCLOUD_CONFIG_LINK ainda é um diretório real. Execute 'gcloud-config init <nome>' primeiro para migrá-lo com segurança."
+	fi
+}
+
+atomic_symlink() {
+	local target="$1" link_path="$2" parent tmp_link
+	parent="$(dirname "$link_path")"
+	mkdir -p "$parent"
+	tmp_link="$(mktemp -u "${link_path}.tmp.XXXXXX")"
+	ln -s "$target" "$tmp_link"
+	mv -T "$tmp_link" "$link_path"
+}
+
+read_ini_prop() {
+	local file="$1" section="$2" key="$3"
+	[ -f "$file" ] || return 0
+	awk -v sec="[$section]" -v k="$key" '
+		/^[[:space:]]*\[/ {
+			gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+			in_sec = ($0 == sec)
+			next
+		}
+		in_sec && /^[[:space:]]*[^#;]/ {
+			idx = index($0, "=")
+			if (idx > 0) {
+				lhs = substr($0, 1, idx - 1)
+				rhs = substr($0, idx + 1)
+				gsub(/^[[:space:]]+|[[:space:]]+$/, "", lhs)
+				gsub(/^[[:space:]]+|[[:space:]]+$/, "", rhs)
+				if (lhs == k) {
+					print rhs
+					exit
+				}
+			}
+		}
+	' "$file"
+}
+
+profile_active_config_file() {
+	local dir="$1" active="default"
+	if [ -f "$dir/active_config" ]; then
+		active="$(tr -d '[:space:]' < "$dir/active_config")"
+		[ -n "$active" ] || active="default"
+	fi
+	printf '%s/configurations/config_%s\n' "$dir" "$active"
+}
+
+cmd_init() {
+	local name="${1:-default}"
+	validate_name "$name"
+
+	mkdir -p "$GCLOUD_PROFILES_DIR"
+	chmod 700 "$GCLOUD_PROFILES_DIR"
+
+	if [ -L "$GCLOUD_CONFIG_LINK" ]; then
+		local existing
+		existing="$(global_profile_name)"
+		if [ -n "$existing" ]; then
+			echo "gcloud-config já inicializado (perfil global ativo: $existing)."
+			return 0
+		fi
+		die "$GCLOUD_CONFIG_LINK já é um symlink para $(readlink "$GCLOUD_CONFIG_LINK"); ajuste-o manualmente antes de rodar init."
+	fi
+
+	local target
+	target="$(profile_dir "$name")"
+	if [ -e "$target" ]; then
+		die "o perfil '$name' já existe em $target."
+	fi
+
+	if [ -d "$GCLOUD_CONFIG_LINK" ]; then
+		mv "$GCLOUD_CONFIG_LINK" "$target"
+		chmod 700 "$target"
+		atomic_symlink "$target" "$GCLOUD_CONFIG_LINK"
+		echo "Migrado $GCLOUD_CONFIG_LINK -> $target e ativado como perfil global '$name'."
+	else
+		mkdir -p "$target"
+		chmod 700 "$target"
+		atomic_symlink "$target" "$GCLOUD_CONFIG_LINK"
+		echo "Criado e ativado perfil global inicial '$name' em $target."
+	fi
+}
+
+cmd_create() {
+	[ $# -ge 1 ] || die "uso: gcloud-config create <nome> [--project ID] [--region REGIAO] [--no-login]"
+	local name="$1"
+	shift
+	validate_name "$name"
+	require_initialized
+
+	local do_login=1 project="" region=""
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		--no-login)
+			do_login=0
+			shift
+			;;
+		--project)
+			[ $# -ge 2 ] || die "--project requer um valor."
+			project="$2"
+			shift 2
+			;;
+		--region)
+			[ $# -ge 2 ] || die "--region requer um valor."
+			region="$2"
+			shift 2
+			;;
+		*)
+			die "opção desconhecida para create: $1"
+			;;
+		esac
+	done
+
+	local target
+	target="$(profile_dir "$name")"
+	if [ -e "$target" ]; then
+		die "o perfil '$name' já existe em $target."
+	fi
+
+	mkdir -p "$GCLOUD_PROFILES_DIR"
+	chmod 700 "$GCLOUD_PROFILES_DIR"
+	mkdir -p "$target"
+	chmod 700 "$target"
+
+	if [ "$do_login" -eq 1 ]; then
+		CLOUDSDK_CONFIG="$target" gcloud auth login --update-adc
+	fi
+
+	if [ -n "$project" ]; then
+		CLOUDSDK_CONFIG="$target" gcloud config set project "$project"
+		if [ -f "$target/application_default_credentials.json" ]; then
+			CLOUDSDK_CONFIG="$target" gcloud auth application-default set-quota-project "$project"
+		fi
+	fi
+
+	if [ -n "$region" ]; then
+		CLOUDSDK_CONFIG="$target" gcloud config set compute/region "$region"
+	fi
+
+	echo "Perfil '$name' criado em $target."
+}
+
+cmd_activate() {
+	[ $# -eq 1 ] || die "uso: gcloud-config activate <nome>"
+	local name="$1"
+	validate_name "$name"
+	require_initialized
+
+	local target
+	target="$(profile_dir "$name")"
+	[ -d "$target" ] || die "perfil '$name' não encontrado em $GCLOUD_PROFILES_DIR."
+
+	atomic_symlink "$target" "$GCLOUD_CONFIG_LINK"
+	echo "Perfil global ativado: $name ($target)"
+
+	if [ -n "${CLOUDSDK_CONFIG:-}" ]; then
+		warn "este shell possui CLOUDSDK_CONFIG=$CLOUDSDK_CONFIG ativo; use 'gcloud-config use --global' para voltar a seguir o perfil global aqui."
+	fi
+}
+
+cmd_env() {
+	local name="${1:-}"
+	if [ -z "$name" ] || [ "$name" = "--global" ] || [ "$name" = "-" ]; then
+		echo "unset CLOUDSDK_CONFIG"
+		return 0
+	fi
+
+	validate_name "$name"
+	local target
+	target="$(profile_dir "$name")"
+	[ -d "$target" ] || die "perfil '$name' não encontrado em $GCLOUD_PROFILES_DIR."
+
+	printf "export CLOUDSDK_CONFIG='%s'\n" "${target//\'/\'\\\'\'}"
+}
+
+cmd_use() {
+	local name="${1:-}"
+	cat >&2 <<EOF
+gcloud-config: o subcomando 'use' altera o ambiente do shell atual e precisa da função wrapper ativa.
+
+Para habilitar permanentemente no ~/.bashrc:
+  gcloud-config --configure && source ~/.bashrc
+
+Para usar imediatamente nesta sessão:
+  eval "\$(gcloud-config env ${name:---global})"
+EOF
+	exit 1
+}
+
+cmd_exec() {
+	[ $# -ge 2 ] || die "uso: gcloud-config exec <nome> [--] <comando...>"
+	local name="$1"
+	shift
+	validate_name "$name"
+
+	if [ "${1:-}" = "--" ]; then
+		shift
+	fi
+	[ $# -ge 1 ] || die "informe o comando a executar."
+
+	local target
+	target="$(profile_dir "$name")"
+	[ -d "$target" ] || die "perfil '$name' não encontrado em $GCLOUD_PROFILES_DIR."
+
+	CLOUDSDK_CONFIG="$target" exec "$@"
+}
+
+cmd_login() {
+	local target="" name=""
+	if [ $# -ge 1 ] && [[ "$1" != -* ]]; then
+		name="$1"
+		shift
+		validate_name "$name"
+		target="$(profile_dir "$name")"
+		[ -d "$target" ] || die "perfil '$name' não encontrado em $GCLOUD_PROFILES_DIR."
+	elif [ -n "${CLOUDSDK_CONFIG:-}" ]; then
+		target="$CLOUDSDK_CONFIG"
+	elif [ -L "$GCLOUD_CONFIG_LINK" ] || [ -d "$GCLOUD_CONFIG_LINK" ]; then
+		target="$(resolve_path "$GCLOUD_CONFIG_LINK")"
+	else
+		die "nenhum perfil ativo. Rode 'gcloud-config init <nome>' ou informe o perfil."
+	fi
+
+	CLOUDSDK_CONFIG="$target" gcloud auth login --update-adc "$@"
+}
+
+cmd_list() {
+	local global_name shell_name
+	global_name="$(global_profile_name)"
+	shell_name="$(shell_profile_name)"
+
+	if [ ! -d "$GCLOUD_PROFILES_DIR" ]; then
+		echo "Nenhum perfil encontrado em $GCLOUD_PROFILES_DIR."
+		if [ -d "$GCLOUD_CONFIG_LINK" ] && [ ! -L "$GCLOUD_CONFIG_LINK" ]; then
+			echo "Dica: execute 'gcloud-config init <nome>' para migrar $GCLOUD_CONFIG_LINK."
+		fi
+		return 0
+	fi
+
+	printf "%-6s %-16s %-32s %-24s %s\n" "STATUS" "PROFILE" "ACCOUNT" "PROJECT" "ADC"
+
+	local entry name status cfg_file account project adc found=0
+	while IFS= read -r entry; do
+		[ -n "$entry" ] || continue
+		[ -d "$entry" ] || continue
+		found=1
+		name="$(basename "$entry")"
+
+		status=""
+		[ "$name" = "$global_name" ] && status="${status}*"
+		[ "$name" = "$shell_name" ] && status="${status}>"
+		[ -n "$status" ] || status="-"
+
+		cfg_file="$(profile_active_config_file "$entry")"
+		account="$(read_ini_prop "$cfg_file" core account)"
+		project="$(read_ini_prop "$cfg_file" core project)"
+		[ -n "$account" ] || account="(unset)"
+		[ -n "$project" ] || project="(unset)"
+
+		if [ -s "$entry/application_default_credentials.json" ]; then
+			adc="ok"
+		else
+			adc="-"
+		fi
+
+		printf "%-6s %-16s %-32s %-24s %s\n" "$status" "$name" "$account" "$project" "$adc"
+	done < <(find "$GCLOUD_PROFILES_DIR" -mindepth 1 -maxdepth 1 -type d | sort)
+
+	if [ "$found" -eq 0 ]; then
+		echo "(nenhum perfil criado)"
+	fi
+
+	if [ -n "${CLOUDSDK_CONFIG:-}" ] && [ -z "$shell_name" ]; then
+		echo ""
+		echo "Override de shell ativo fora de $GCLOUD_PROFILES_DIR: CLOUDSDK_CONFIG=$CLOUDSDK_CONFIG"
+	fi
+}
+
+cmd_current() {
+	local short=0
+	if [ "${1:-}" = "--short" ]; then
+		short=1
+	elif [ $# -gt 0 ]; then
+		die "opção desconhecida para current: $1"
+	fi
+
+	local shell_name global_name
+	shell_name="$(shell_profile_name)"
+	global_name="$(global_profile_name)"
+
+	if [ -n "${CLOUDSDK_CONFIG:-}" ]; then
+		local label="${shell_name:-$CLOUDSDK_CONFIG}"
+		if [ "$short" -eq 1 ]; then
+			echo "$label"
+		else
+			echo "$label (shell)"
+		fi
+		return 0
+	fi
+
+	if [ -n "$global_name" ]; then
+		if [ "$short" -eq 1 ]; then
+			echo "$global_name"
+		else
+			echo "$global_name (global)"
+		fi
+		return 0
+	fi
+
+	if [ -d "$GCLOUD_CONFIG_LINK" ]; then
+		if [ "$short" -eq 1 ]; then
+			echo "unmanaged"
+		else
+			echo "unmanaged ($GCLOUD_CONFIG_LINK não é um symlink)"
+		fi
+		return 0
+	fi
+
+	die "nenhum perfil configurado."
+}
+
+cmd_delete() {
+	[ $# -ge 1 ] || die "uso: gcloud-config delete <nome> [--force]"
+	local name="$1"
+	shift
+	validate_name "$name"
+
+	local force=0
+	if [ "${1:-}" = "--force" ]; then
+		force=1
+	elif [ $# -gt 0 ]; then
+		die "opção desconhecida para delete: $1"
+	fi
+
+	local target global_name shell_name
+	target="$(profile_dir "$name")"
+	[ -d "$target" ] || die "perfil '$name' não encontrado em $GCLOUD_PROFILES_DIR."
+
+	global_name="$(global_profile_name)"
+	shell_name="$(shell_profile_name)"
+	if [ "$name" = "$global_name" ]; then
+		die "não é possível remover o perfil global ativo '$name'. Ative outro perfil antes."
+	fi
+	if [ "$name" = "$shell_name" ]; then
+		die "não é possível remover o perfil ativo neste shell '$name'. Execute 'gcloud-config use --global' antes."
+	fi
+
+	if [ "$force" -eq 0 ]; then
+		local answer
+		read -r -p "Remover permanentemente o perfil '$name' ($target)? [s/N] " answer
+		case "$answer" in
+		s | S | y | Y) ;;
+		*)
+			echo "Cancelado."
+			return 0
+			;;
+		esac
+	fi
+
+	rm -rf "$target"
+	echo "Perfil '$name' removido."
+}
+
+cmd_shell_init() {
+	cat <<'EOF'
+gcloud-config() {
+	if [ "${1:-}" = "use" ]; then
+		shift
+		eval "$(command gcloud-config env "${1:-}")"
+	else
+		command gcloud-config "$@"
+	fi
+}
+EOF
+}
+
+cmd_configure() {
+	touch "$GCLOUD_CONFIG_RC"
+	if grep -q "#GCLOUD_CONFIG" "$GCLOUD_CONFIG_RC"; then
+		echo "gcloud-config já está configurado em $GCLOUD_CONFIG_RC."
+		return 0
+	fi
+
+	cat >> "$GCLOUD_CONFIG_RC" <<'EOF'
+
+#GCLOUD_CONFIG
+command -v gcloud-config >/dev/null 2>&1 && eval "$(command gcloud-config shell-init)"
+EOF
+	echo "Configuração adicionada em $GCLOUD_CONFIG_RC. Recarregue com: source $GCLOUD_CONFIG_RC"
+}
+
+main() {
+	if [ $# -eq 0 ]; then
+		usage
+		exit 0
+	fi
+
+	local cmd="$1"
+	shift
+
+	case "$cmd" in
+	init) cmd_init "$@" ;;
+	create) cmd_create "$@" ;;
+	activate) cmd_activate "$@" ;;
+	use) cmd_use "$@" ;;
+	exec) cmd_exec "$@" ;;
+	login) cmd_login "$@" ;;
+	list | ls) cmd_list "$@" ;;
+	current | status) cmd_current "$@" ;;
+	env) cmd_env "$@" ;;
+	delete | rm) cmd_delete "$@" ;;
+	shell-init) cmd_shell_init "$@" ;;
+	--configure | configure) cmd_configure "$@" ;;
+	-h | --help | help) usage ;;
+	*)
+		die "comando desconhecido: '$cmd'. Use 'gcloud-config --help'."
+		;;
+	esac
+}
+
+main "$@"
