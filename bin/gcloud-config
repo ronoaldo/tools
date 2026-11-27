@@ -60,9 +60,14 @@ Comandos:
       Executa "gcloud auth login --update-adc" para o perfil informado (ou
       para o perfil efetivo atual), renovando CLI e ADC em um único login.
 
+  set-project <projeto> [--profile <nome>] [--no-quota]
+      Atualiza o projeto da CLI ("gcloud config set project") e sincroniza o
+      quota_project_id do ADC ("application-default set-quota-project") no
+      perfil efetivo atual (ou no perfil indicado por --profile).
+
   list
       Lista todos os perfis, destacando o global ativo (*), o override do
-      shell atual (>), conta, projeto e presença de ADC.
+      shell atual (>), conta, projeto e estado do ADC/quota_project.
 
   current [--short]
       Exibe o perfil efetivo atual e sua origem (shell ou global).
@@ -177,6 +182,42 @@ profile_active_config_file() {
 		[ -n "$active" ] || active="default"
 	fi
 	printf '%s/configurations/config_%s\n' "$dir" "$active"
+}
+
+read_json_string_field() {
+	local file="$1" key="$2"
+	[ -f "$file" ] || return 0
+	awk -v k="\"$key\"" '
+		{
+			idx = index($0, k)
+			if (idx > 0) {
+				rest = substr($0, idx + length(k))
+				if (match(rest, /^[[:space:]]*:[[:space:]]*"[^"]*"/)) {
+					val = substr(rest, RSTART, RLENGTH)
+					sub(/^[[:space:]]*:[[:space:]]*"/, "", val)
+					sub(/"$/, "", val)
+					print val
+					exit
+				}
+			}
+		}
+	' "$file"
+}
+
+resolve_effective_profile_dir() {
+	local name="${1:-}" target=""
+	if [ -n "$name" ]; then
+		validate_name "$name"
+		target="$(profile_dir "$name")"
+		[ -d "$target" ] || die "perfil '$name' não encontrado em $GCLOUD_PROFILES_DIR."
+	elif [ -n "${CLOUDSDK_CONFIG:-}" ]; then
+		target="$CLOUDSDK_CONFIG"
+	elif [ -L "$GCLOUD_CONFIG_LINK" ] || [ -d "$GCLOUD_CONFIG_LINK" ]; then
+		target="$(resolve_path "$GCLOUD_CONFIG_LINK")"
+	else
+		die "nenhum perfil ativo. Rode 'gcloud-config init <nome>' ou informe o perfil."
+	fi
+	printf '%s\n' "$target"
 }
 
 cmd_init() {
@@ -340,22 +381,56 @@ cmd_exec() {
 }
 
 cmd_login() {
-	local target="" name=""
+	local name="" target=""
 	if [ $# -ge 1 ] && [[ "$1" != -* ]]; then
 		name="$1"
 		shift
-		validate_name "$name"
-		target="$(profile_dir "$name")"
-		[ -d "$target" ] || die "perfil '$name' não encontrado em $GCLOUD_PROFILES_DIR."
-	elif [ -n "${CLOUDSDK_CONFIG:-}" ]; then
-		target="$CLOUDSDK_CONFIG"
-	elif [ -L "$GCLOUD_CONFIG_LINK" ] || [ -d "$GCLOUD_CONFIG_LINK" ]; then
-		target="$(resolve_path "$GCLOUD_CONFIG_LINK")"
-	else
-		die "nenhum perfil ativo. Rode 'gcloud-config init <nome>' ou informe o perfil."
 	fi
-
+	target="$(resolve_effective_profile_dir "$name")"
 	CLOUDSDK_CONFIG="$target" gcloud auth login --update-adc "$@"
+}
+
+cmd_set_project() {
+	local project="" profile="" update_quota=1
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		-p | --profile)
+			[ $# -ge 2 ] || die "--profile requer um nome de perfil."
+			profile="$2"
+			shift 2
+			;;
+		--no-quota)
+			update_quota=0
+			shift
+			;;
+		-*)
+			die "opção desconhecida para set-project: $1"
+			;;
+		*)
+			if [ -z "$project" ]; then
+				project="$1"
+				shift
+			else
+				die "argumento inesperado para set-project: $1"
+			fi
+			;;
+		esac
+	done
+
+	[ -n "$project" ] || die "uso: gcloud-config set-project <projeto> [--profile <nome>] [--no-quota]"
+
+	local target
+	target="$(resolve_effective_profile_dir "$profile")"
+
+	CLOUDSDK_CONFIG="$target" gcloud config set project "$project"
+
+	if [ "$update_quota" -eq 1 ]; then
+		if [ -s "$target/application_default_credentials.json" ]; then
+			CLOUDSDK_CONFIG="$target" gcloud auth application-default set-quota-project "$project"
+		else
+			warn "ADC ausente em $target; apenas o projeto da CLI foi atualizado. Rode 'gcloud-config login' para criar o ADC."
+		fi
+	fi
 }
 
 cmd_list() {
@@ -373,7 +448,7 @@ cmd_list() {
 
 	printf "%-6s %-16s %-32s %-24s %s\n" "STATUS" "PROFILE" "ACCOUNT" "PROJECT" "ADC"
 
-	local entry name status cfg_file account project adc found=0
+	local entry name status cfg_file account project adc_file quota_project adc found=0
 	while IFS= read -r entry; do
 		[ -n "$entry" ] || continue
 		[ -d "$entry" ] || continue
@@ -391,8 +466,16 @@ cmd_list() {
 		[ -n "$account" ] || account="(unset)"
 		[ -n "$project" ] || project="(unset)"
 
-		if [ -s "$entry/application_default_credentials.json" ]; then
-			adc="ok"
+		adc_file="$entry/application_default_credentials.json"
+		if [ -s "$adc_file" ]; then
+			quota_project="$(read_json_string_field "$adc_file" quota_project_id)"
+			if [ -z "$quota_project" ]; then
+				adc="ok (sem quota)"
+			elif [ "$quota_project" = "$project" ]; then
+				adc="ok"
+			else
+				adc="ok (quota: $quota_project)"
+			fi
 		else
 			adc="-"
 		fi
@@ -539,6 +622,7 @@ main() {
 	use) cmd_use "$@" ;;
 	exec) cmd_exec "$@" ;;
 	login) cmd_login "$@" ;;
+	set-project) cmd_set_project "$@" ;;
 	list | ls) cmd_list "$@" ;;
 	current | status) cmd_current "$@" ;;
 	env) cmd_env "$@" ;;

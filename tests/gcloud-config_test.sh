@@ -42,14 +42,26 @@ case "$*" in
 	if ! grep -q '^\[core\]' "$cfg_file" 2>/dev/null; then
 		printf '[core]\n' >> "$cfg_file"
 	fi
-	printf 'project = %s\n' "$proj" >> "$cfg_file"
+	if grep -q '^project = ' "$cfg_file" 2>/dev/null; then
+		sed -i "s/^project = .*/project = $proj/" "$cfg_file"
+	else
+		printf 'project = %s\n' "$proj" >> "$cfg_file"
+	fi
 	;;
 "config set compute/region "*)
 	reg="${4}"
 	printf '\n[compute]\nregion = %s\n' "$reg" >> "$cfg_file"
 	;;
 "auth application-default set-quota-project "*)
-	echo "quota=$4" >> "$cfg_dir/quota.log"
+	proj="${4}"
+	echo "quota=$proj" >> "$cfg_dir/quota.log"
+	cat > "$cfg_dir/application_default_credentials.json" <<JSON
+{
+  "type": "authorized_user",
+  "client_id": "mock",
+  "quota_project_id": "$proj"
+}
+JSON
 	;;
 esac
 EOF
@@ -178,9 +190,52 @@ assert_eq "$HOME/.config/gcloud-profiles/dooers" "$exec_out" "exec passa CLOUDSD
 assert_eq "" "${CLOUDSDK_CONFIG:-}" "exec não vaza CLOUDSDK_CONFIG para o shell"
 assert_fails "exec propaga exit code != 0" gcloud-config exec dooers -- bash -c 'exit 42'
 
-echo "==> 8. login renova CLI + ADC do perfil alvo"
+echo "==> 8. login renova CLI + ADC e set-project sincroniza CLI + quota_project"
 gcloud-config login dooers >/dev/null
 [ -s "$HOME/.config/gcloud-profiles/dooers/application_default_credentials.json" ] || { echo "FAIL: login não criou ADC em dooers" >&2; FAIL=$((FAIL + 1)); }
+
+# ADC sem quota_project_id aparece como "ok (sem quota)" no list
+list_no_quota="$(gcloud-config list)"
+assert_contains "dooers" "$list_no_quota" "list exibe dooers"
+assert_contains "ok (sem quota)" "$list_no_quota" "list indica ADC sem quota_project_id"
+
+# set-project --profile atualiza projeto e quota_project_id juntos
+gcloud-config set-project proj-dooers --profile dooers >/dev/null
+list_synced="$(gcloud-config list | grep 'dooers')"
+assert_contains "proj-dooers" "$list_synced" "set-project --profile atualiza projeto"
+assert_contains "ok" "$list_synced" "set-project --profile sincroniza quota"
+if [[ "$list_synced" == *"quota:"* || "$list_synced" == *"sem quota"* ]]; then
+	echo "FAIL: dooers deveria estar com ADC sincronizado ('ok'), obtido: $list_synced" >&2
+	FAIL=$((FAIL + 1))
+else
+	PASS=$((PASS + 1))
+fi
+
+# Trocar apenas o projeto da CLI (sem quota) faz o list destacar a divergência
+CLOUDSDK_CONFIG="$HOME/.config/gcloud-profiles/dooers" gcloud config set project proj-dooers-v2 >/dev/null
+list_drift="$(gcloud-config list | grep 'dooers')"
+assert_contains "ok (quota: proj-dooers)" "$list_drift" "list destaca divergência entre project e quota_project_id"
+
+# set-project dentro de 'use' atualiza apenas o perfil do shell, preservando o global
+gcloud-config use dooers
+gcloud-config set-project proj-dooers-v2 >/dev/null
+list_resynced="$(gcloud-config list | grep 'dooers')"
+assert_contains "proj-dooers-v2" "$list_resynced" "set-project atualiza projeto no perfil do shell"
+if [[ "$list_resynced" == *"quota:"* ]]; then
+	echo "FAIL: dooers deveria estar resincronizado, obtido: $list_resynced" >&2
+	FAIL=$((FAIL + 1))
+else
+	PASS=$((PASS + 1))
+fi
+assert_contains "proj-pessoal" "$(gcloud-config list | grep 'pessoal')" "set-project no shell não altera o perfil global"
+gcloud-config use --global
+
+# set-project em perfil sem ADC atualiza a CLI e emite aviso sem falhar
+gcloud-config create sem-adc --no-login >/dev/null
+warn_out="$(gcloud-config set-project proj-sem-adc --profile sem-adc 2>&1)"
+assert_contains "ADC ausente" "$warn_out" "set-project avisa quando perfil não tem ADC"
+assert_contains "proj-sem-adc" "$(gcloud-config list | grep 'sem-adc')" "set-project ainda grava projeto na CLI sem ADC"
+gcloud-config delete sem-adc --force >/dev/null
 
 echo "==> 9. delete protege perfis ativos e remove inativos"
 assert_fails "delete recusa remover perfil global ativo" gcloud-config delete pessoal --force
