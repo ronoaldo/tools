@@ -1,26 +1,80 @@
 # ronoaldo/tools
 
-Este projeto consiste de uma série de scripts, configurações,
-e pequenos programas que eu uso em meu cotidiano de sysadmin,
-entusiasta linux, desenvolvedor e hacker.
+Coleção pessoal de scripts, utilitários de linha de comando e arquivos de configuração usados no cotidiano de desenvolvimento, administração Linux e Google Cloud.
 
 ## Instalação
 
-Você pode clonar o projeto no diretório de sua preferência,
-mas eu recomendo o setup em seu $HOME ou $HOME/workspace:
+Clone o repositório no diretório de sua preferência (por exemplo `~/tools` ou `~/workspace/tools`) e use o `path-manager` para registrar o diretório `bin/` no seu `$PATH`:
 
-	git clone https://github.com/ronoaldo/tools ~/tools
-	~/tools/bin/path-manager --configure
-	~/tools/bin/path-manager --add $HOME/tools/bin
+```bash
+git clone https://github.com/ronoaldo/tools ~/workspace/tools
+~/workspace/tools/bin/path-manager --configure
+~/workspace/tools/bin/path-manager --add "$HOME/workspace/tools/bin"
+source ~/.bashrc
+```
 
-Os comandos acima configuram o seu ~/.bashrc para usar o path-manager,
-basta reiniciar o shell ou fazer um ```soruce ~/.bashrc``` para
-que os scripts fiquem sem seu ```$PATH```.
+### Integrações opcionais no shell
 
-# Overview das ferramentas
+* **Perfis isolados do `gcloud` (CLI + ADC + `quota_project`):**
+  ```bash
+  gcloud-config --configure
+  source ~/.bashrc
+  ```
+* **Prompt com conta/projeto ativo do `gcloud` (compatível com `CLOUDSDK_CONFIG`):**
+  ```bash
+  echo 'source "$HOME/workspace/tools/etc/gcloud-ps1"' >> ~/.bashrc
+  ```
 
-Cada ferramenta traz sua própria página de ajuda, então basta
-utilizar o argumento -h ou --help para ver o funcionamento.
+## Estrutura do repositório
 
-Para conveniência, consulte também a página [de ajuda](./docs/README.md)
-na pasta docs/.
+* `bin/` — Scripts e utilitários executáveis (sem sufixo de extensão) adicionados ao `$PATH`.
+* `etc/` — Arquivos de configuração e dotfiles (`gcloud-ps1`, `vimrc`, `editorconfig`, `aws-cli-alias`, `xresources/`).
+* `tests/` — Suítes de testes automatizados executadas em diretórios temporários isolados.
+* `docs/` — Documentação de referência das ferramentas (ver [docs/README.md](./docs/README.md)).
+* `third_party/` — Submódulos externos (`xclipsync`).
+
+## Visão geral das ferramentas (`bin/`)
+
+Execute `<ferramenta> --help` para ver o uso detalhado de cada comando.
+
+### Cloud & GCP
+* `gcloud-config` — Gerencia perfis isolados de configuração, ADC e `quota_project` do `gcloud` (`init`, `create`, `activate`, `use`, `exec`, `login`, `set-project`, `list`).
+* `bqbkp` — Backup de datasets do BigQuery para diretório local ou bucket GCS.
+* `launch-gc-vm` — Inicia/conecta em VMs do Compute Engine.
+* `cloudbuid-emulator` — Execução local de passos do Cloud Build via Docker.
+* `s3-repository` — Gerenciamento de repositório Debian hospedado em S3.
+
+### Agentes, Shell & Sistema
+* `bubble-agent` — Executa agentes de IA (`claude`, `agy`, `gemini`, etc.) em sandbox `bubblewrap` com host somente-leitura.
+* `path-manager` — Gerenciador simples e deduplicado de entradas do `$PATH` via `~/.path`.
+* `flatpak-gen-shims` — Gera shims no `$PATH` para aplicativos Flatpak.
+* `controller-mapper` — Mapeia botões especiais de controles via `evdev` (ex.: DualSense).
+* `dpkg-purge-all` — Lista e remove arquivos de configuração residuais de pacotes removidos no Debian/Ubuntu.
+* `kernelbuild` — Automação de compilação de kernel Linux em pacotes `.deb`.
+* `wpa-connect` — Utilitário CLI para conexão Wi-Fi via `wpa_supplicant`.
+
+### Desenvolvimento & Git
+* `git-clean-merged-branches` — Remove branches locais já mescladas ou com upstream removido.
+* `replicate` — Executa o mesmo comando em vários subdiretórios/alvos.
+* `jardiff` — Compara diferenças entre arquivos `.jar`/`.zip`.
+* `grep-my-tar` — Busca palavras-chave dentro de arquivos `.tar`/`.tar.gz`.
+* `binarr` — Converte arquivos binários em arrays de bytes.
+* `base64url` — Codificador/decodificador Base64 URL-safe via `stdin`/`stdout`.
+* `csv2html` — Converte CSV simples em tabela HTML.
+* `random-key` — Gera chaves aleatórias a partir de `/dev/urandom`.
+* `colorscheme` — Exibe a paleta de cores do terminal.
+
+### Rede, Segurança & Mídia
+* `check-ssl` / `show-cert` — Inspeciona e valida certificados TLS/SSL de um host.
+* `dns-dump` — Consulta registros DNS comuns de um domínio.
+* `connection-troubleshooter` — Diagnóstico rápido de IP externo, DNS e conectividade.
+* `livestream` — Automação de transmissões (Twitch/YouTube).
+
+### Legado (Python 2)
+* `gmail`, `zipit` — Scripts antigos mantidos por histórico (requerem Python 2; candidatos a remoção ou reescrita).
+
+## Testes
+
+```bash
+./tests/gcloud-config_test.sh
+```
