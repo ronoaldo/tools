@@ -1,44 +1,175 @@
-#!/usr/bin/env python2
+#!/bin/sh
+# supports: --help
+set -eu
+_go_tmp="$(mktemp "${TMPDIR:-/tmp}/${0##*/}.XXXXXX.go")"
+trap 'rm -f "$_go_tmp"' EXIT INT TERM
+sed -n '/^package main$/,$p' "$0" > "$_go_tmp"
+GO111MODULE=off go run "$_go_tmp" "$@"
+exit $?
 
-# Copyright 2014 Ronoaldo JLP (http://www.ronoaldo.net)
-# 
-#   Licensed under the Apache License, Version 2.0 (the 'License');
-#   you may not use this file except in compliance with the License.
-#   You may obtain a copy of the License at
-#
-#       http://www.apache.org/licenses/LICENSE-2.0
-#
-#   Unless required by applicable law or agreed to in writing, software
-#   distributed under the License is distributed on an 'AS IS' BASIS,
-#   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-#   See the License for the specific language governing permissions and
-#   limitations under the License.
+package main
 
-# References:
-# - http://stackoverflow.com/questions/1855095/how-to-create-a-zip-archive-of-a-directory-in-python
-# - http://docs.python.org/2/library/zipfile.html
+import (
+	"archive/zip"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+)
 
-import os
-import sys
-import zipfile
+func usage(w io.Writer) {
+	fmt.Fprint(w, `zipit - Create a zip archive from a directory
 
-def compress_dir(src, dst):
-	for root, dirs, files in os.walk(src):
-		for file in files:
-			p = os.path.join(root, file)
-			print " Adding", p, "..."
-			dst.write(p)
+Usage:
+    zipit <filename.zip> <directory>
 
-def usage():
-	print "Usage zipit filename.zip directory"
+Options:
+    -h, --help    Show this help message and exit.
+`)
+}
 
-if __name__ == "__main__":
-	if len(sys.argv) <> 3:
-		usage()
-		sys.exit(1)
-	dst = sys.argv[1]
-	src = sys.argv[2]
-	out = zipfile.ZipFile(dst, 'w')
-	print "Creating archive",dst
-	compress_dir(src, out)
-	out.close()
+type usageError struct {
+	err error
+}
+
+func (e *usageError) Error() string { return e.err.Error() }
+
+func addFileToZip(zw *zip.Writer, path, rel string, info fs.FileInfo) error {
+	header, err := zip.FileInfoHeader(info)
+	if err != nil {
+		return err
+	}
+	header.Name = filepath.ToSlash(rel)
+	header.Method = zip.Deflate
+
+	w, err := zw.CreateHeader(header)
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	_, err = io.Copy(w, f)
+	return err
+}
+
+func createArchive(dst, src string, logOut io.Writer) error {
+	cleanSrc := filepath.Clean(src)
+	if _, err := os.Stat(cleanSrc); err != nil {
+		return err
+	}
+
+	absDst, err := filepath.Abs(dst)
+	if err != nil {
+		return err
+	}
+
+	baseParent := filepath.Dir(cleanSrc)
+	if cleanSrc == "." {
+		baseParent = "."
+	}
+
+	outFile, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+
+	success := false
+	defer func() {
+		_ = outFile.Close()
+		if !success {
+			_ = os.Remove(dst)
+		}
+	}()
+
+	zw := zip.NewWriter(outFile)
+	fmt.Fprintf(logOut, "Creating archive %s\n", dst)
+
+	err = filepath.WalkDir(cleanSrc, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		absPath, err := filepath.Abs(path)
+		if err != nil {
+			return err
+		}
+		if absPath == absDst {
+			return nil
+		}
+
+		rel, err := filepath.Rel(baseParent, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+
+		if d.IsDir() {
+			header, err := zip.FileInfoHeader(info)
+			if err != nil {
+				return err
+			}
+			header.Name = filepath.ToSlash(rel) + "/"
+			_, err = zw.CreateHeader(header)
+			return err
+		}
+
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+
+		fmt.Fprintf(logOut, " Adding %s ...\n", path)
+		return addFileToZip(zw, path, rel, info)
+	})
+	if err != nil {
+		return err
+	}
+
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	success = true
+	return nil
+}
+
+func run(args []string, out, logOut io.Writer) error {
+	fsFlags := flag.NewFlagSet("zipit", flag.ContinueOnError)
+	fsFlags.SetOutput(io.Discard)
+	if err := fsFlags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			usage(out)
+			return nil
+		}
+		return &usageError{err: err}
+	}
+	if fsFlags.NArg() != 2 {
+		return &usageError{err: fmt.Errorf("expected <filename.zip> and <directory>")}
+	}
+
+	return createArchive(fsFlags.Arg(0), fsFlags.Arg(1), logOut)
+}
+
+func main() {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		var uerr *usageError
+		if errors.As(err, &uerr) {
+			fmt.Fprintf(os.Stderr, "zipit: %v\n", err)
+			usage(os.Stderr)
+			os.Exit(2)
+		}
+		fmt.Fprintf(os.Stderr, "zipit: %v\n", err)
+		os.Exit(1)
+	}
+}

@@ -173,6 +173,7 @@ assert_contains "proj-arki1" "$list_out" "list lê projeto do perfil arki1"
 echo "==> 6. etc/gcloud-ps1 respeita CLOUDSDK_CONFIG e não sobrescreve a variável"
 # Executa em subshell para não poluir o PS1 do runner de teste
 ps1_check="$(
+	# shellcheck source=../etc/gcloud-ps1
 	source "$PS1_SCRIPT"
 	proj="$(__get_gcloud_config_property core project)"
 	acc="$(__get_gcloud_config_property core account)"

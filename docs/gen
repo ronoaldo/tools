@@ -1,0 +1,159 @@
+#!/bin/bash
+# supports: --help
+#
+# docs/gen - gera docs/README.md a partir das ferramentas em bin/ de forma segura.
+#
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+gen - Safely generates tools documentation (docs/README.md)
+
+Usage:
+    gen [-h|--help]
+
+Options:
+    -h, --help    Show this help message and exit.
+EOF
+}
+
+case "${1:-}" in
+	-h|--help)
+		usage
+		exit 0
+		;;
+	"")
+		;;
+	*)
+		echo "gen: unknown option: $1" >&2
+		usage >&2
+		exit 2
+		;;
+esac
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+BIN_DIR="$(cd "$SCRIPT_DIR/../bin" && pwd)"
+
+TMP_HOME="$(mktemp -d)"
+trap 'rm -rf "$TMP_HOME"' EXIT
+
+USE_BWRAP=0
+if command -v bwrap >/dev/null 2>&1; then
+	if bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --unshare-net true 2>/dev/null; then
+		USE_BWRAP=1
+	fi
+fi
+
+supports_safe_help() {
+	local tool="$1" name
+	name="$(basename "$tool")"
+	if grep -q '^# supports: --help$' "$tool" 2>/dev/null; then
+		return 0
+	fi
+	case "$name" in
+		binarr|check-ssl|colorscheme|csv2html|dns-dump|flatpak-gen-shims|gcloud-config|grep-my-tar|kernelbuild|path-manager|random-key|replicate)
+			return 0
+			;;
+		*)
+			return 1
+			;;
+	esac
+}
+
+run_help_safely() {
+	local tool="$1" out=""
+	if [ "$USE_BWRAP" -eq 1 ]; then
+		out="$(timeout 15s bwrap \
+			--ro-bind / / \
+			--dev /dev \
+			--proc /proc \
+			--tmpfs /tmp \
+			--tmpfs "$HOME" \
+			--unshare-net \
+			--setenv HOME "$TMP_HOME" \
+			--setenv TERM "${TERM:-xterm}" \
+			"$tool" --help 2>&1 || true)"
+	else
+		out="$(HOME="$TMP_HOME" timeout 15s "$tool" --help 2>&1 || true)"
+	fi
+	printf '%s\n' "$out" | sed -e "s|$BIN_DIR/||g" -e "s|$TMP_HOME|~|g"
+}
+
+extract_static_usage() {
+	local tool="$1" name out=""
+	name="$(basename "$tool")"
+
+	out="$(awk '
+		/^(usage|show_help)[[:space:]]*\(\)/ { in_fn=1; next }
+		in_fn && /^[[:space:]]*cat[[:space:]]*<<[-'\''"]?[A-Za-z_][A-Za-z0-9_]*['\''"]?/ {
+			delim = $0
+			sub(/.*<<[-'\''"]?/, "", delim)
+			sub(/['\''"].*/, "", delim)
+			in_heredoc = 1
+			next
+		}
+		in_heredoc {
+			line = $0
+			gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+			if (line == delim) {
+				exit
+			}
+			print $0
+			next
+		}
+		in_fn && /^[[:space:]]*\}/ { exit }
+	' "$tool")"
+
+	if [ -n "$out" ]; then
+		printf '%s\n' "$out"
+		return 0
+	fi
+
+	# Fallback: extrai comentários iniciais úteis (ignorando shebang/licença)
+	out="$(awk '
+		NR == 1 && /^#!/ { next }
+		/^[[:space:]]*#/ {
+			line = $0
+			sub(/^[[:space:]]*# ?/, "", line)
+			if (line ~ /^(Copyright|Licensed under|http:\/\/www\.apache\.org|You may obtain|Unless required|See the License|limitations under|SPDX-)/) next
+			if (line ~ /^   /) next
+			print line
+			next
+		}
+		/^[[:space:]]*$/ {
+			if (seen) print ""
+			next
+		}
+		{ exit }
+		{ seen = 1 }
+	' "$tool" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')"
+
+	if [ -n "$out" ]; then
+		printf '%s\n' "$out"
+	else
+		printf '%s - no inline usage text available (see %s)\n' "$name" "bin/$name"
+	fi
+}
+
+for tool in "$BIN_DIR"/*; do
+	[ -f "$tool" ] && [ -x "$tool" ] || continue
+	name="$(basename "$tool")"
+	interp="$(head -n 1 "$tool")"
+
+	echo "## \`\`$name\`\`"
+	echo
+	if grep -q '^package main$' "$tool" 2>/dev/null; then
+		echo "Uses \`$interp\` (Go stdlib via \`go run\`) as interpreter"
+	else
+		echo "Uses \`$interp\` as interpreter"
+	fi
+	echo
+	echo '```'
+	if supports_safe_help "$tool"; then
+		run_help_safely "$tool"
+	else
+		extract_static_usage "$tool"
+	fi
+	echo '```'
+	echo
+done

@@ -59,7 +59,8 @@ Execute `<ferramenta> --help` para ver o uso detalhado de cada comando.
 * `jardiff` — Compara diferenças entre arquivos `.jar`/`.zip`.
 * `grep-my-tar` — Busca palavras-chave dentro de arquivos `.tar`/`.tar.gz`.
 * `binarr` — Converte arquivos binários em arrays de bytes.
-* `base64url` — Codificador/decodificador Base64 URL-safe via `stdin`/`stdout`.
+* `base64url` — Codificador/decodificador Base64 URL-safe em Go (stdlib) via `stdin`/`stdout`.
+* `zipit` — Compacta um diretório recursivamente em `.zip` usando Go (stdlib).
 * `csv2html` — Converte CSV simples em tabela HTML.
 * `random-key` — Gera chaves aleatórias a partir de `/dev/urandom`.
 * `colorscheme` — Exibe a paleta de cores do terminal.
@@ -70,11 +71,9 @@ Execute `<ferramenta> --help` para ver o uso detalhado de cada comando.
 * `connection-troubleshooter` — Diagnóstico rápido de IP externo, DNS e conectividade.
 * `livestream` — Automação de transmissões (Twitch/YouTube).
 
-### Legado (Python 2)
-* `gmail`, `zipit` — Scripts antigos mantidos por histórico (requerem Python 2; candidatos a remoção ou reescrita).
-
-## Testes
+## Testes e validação
 
 ```bash
-./tests/gcloud-config_test.sh
+make check   # lint (bash -n, shellcheck, go vet/gofmt) + suíte de testes
+make docs    # regenera docs/README.md com docs/gen
 ```

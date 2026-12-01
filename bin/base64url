@@ -1,14 +1,102 @@
-#!/usr/bin/env python
-import sys
-import base64
-import argparse
+#!/bin/sh
+# supports: --help
+set -eu
+_go_tmp="$(mktemp "${TMPDIR:-/tmp}/${0##*/}.XXXXXX.go")"
+trap 'rm -f "$_go_tmp"' EXIT INT TERM
+sed -n '/^package main$/,$p' "$0" > "$_go_tmp"
+GO111MODULE=off go run "$_go_tmp" "$@"
+exit $?
 
-parser = argparse.ArgumentParser(description="URLsafe base 64 encoder/decoder")
-parser.add_argument('--decode', '-d', action='store_true',help='decode instead of encode.', default=False)
-opts = parser.parse_args()
+package main
 
-b = sys.stdin.buffer.read()
-if opts.decode:
-    sys.stdout.buffer.write(base64.urlsafe_b64decode(b))
-else:
-    sys.stdout.buffer.write(base64.urlsafe_b64encode(b))
+import (
+	"encoding/base64"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+)
+
+func usage(w io.Writer) {
+	fmt.Fprint(w, `base64url - URL-safe Base64 encoder/decoder
+
+Usage:
+    base64url [-d|--decode] [-h|--help]
+
+Options:
+    -d, --decode  Decode instead of encode (reads stdin, writes stdout).
+    -h, --help    Show this help message and exit.
+`)
+}
+
+func run(args []string, in io.Reader, out io.Writer) error {
+	var decode bool
+	fs := flag.NewFlagSet("base64url", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.BoolVar(&decode, "d", false, "decode instead of encode")
+	fs.BoolVar(&decode, "decode", false, "decode instead of encode")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			usage(out)
+			return nil
+		}
+		return &usageError{err: err}
+	}
+	if fs.NArg() > 0 {
+		return &usageError{err: fmt.Errorf("unexpected arguments: %v", fs.Args())}
+	}
+
+	if decode {
+		raw, err := io.ReadAll(in)
+		if err != nil {
+			return err
+		}
+		cleaned := strings.Map(func(r rune) rune {
+			switch r {
+			case ' ', '\t', '\r', '\n':
+				return -1
+			default:
+				return r
+			}
+		}, string(raw))
+		enc := base64.RawURLEncoding
+		if strings.ContainsRune(cleaned, '=') {
+			enc = base64.URLEncoding
+		}
+		decoded, err := enc.DecodeString(cleaned)
+		if err != nil {
+			return err
+		}
+		_, err = out.Write(decoded)
+		return err
+	}
+
+	enc := base64.NewEncoder(base64.URLEncoding, out)
+	if _, err := io.Copy(enc, in); err != nil {
+		_ = enc.Close()
+		return err
+	}
+	return enc.Close()
+}
+
+type usageError struct {
+	err error
+}
+
+func (e *usageError) Error() string { return e.err.Error() }
+
+func main() {
+	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
+		var uerr *usageError
+		if errors.As(err, &uerr) {
+			fmt.Fprintf(os.Stderr, "base64url: %v\n", err)
+			usage(os.Stderr)
+			os.Exit(2)
+		}
+		fmt.Fprintf(os.Stderr, "base64url: %v\n", err)
+		os.Exit(1)
+	}
+}

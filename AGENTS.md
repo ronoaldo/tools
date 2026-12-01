@@ -25,22 +25,23 @@ Este repositório reúne scripts autocontidos, configurações de shell e pequen
 4. **Ferramentas que alteram o ambiente do shell atual:**
    * Um executável em `bin/` não altera variáveis do shell pai diretamente. Siga o padrão já adotado em `bin/path-manager` e `bin/gcloud-config`: exponha `shell-init`/`env` + `--configure` (idempotente, com marcador único no `~/.bashrc`).
 5. **Escopo cirúrgico:**
-   * Existem scripts legados em `bin/` (ex.: `gmail` e `zipit` em Python 2; `cloudbuid-emulator` com typo histórico no nome). Não remova nem refatore scripts fora do escopo pedido.
+   * Existem scripts legados em `bin/` (ex.: `cloudbuid-emulator` com typo histórico no nome). Não remova nem refatore scripts fora do escopo pedido.
 
 ## Cuidados importantes
 
-* **Não execute `docs/gen.sh` diretamente sem revisar:** ele invoca `$tool --help` em todos os arquivos de `bin/`, incluindo scripts antigos que ainda não tratam `--help` e executam ações reais ou travam aguardando entrada.
+* **Geração de documentação (`docs/gen`):** use `make docs` (ou `./docs/gen`). Ao contrário do antigo `docs/gen.sh`, `docs/gen` só executa `--help` em ferramentas que declaram suporte seguro (`# supports: --help` ou lista segura) e extrai estaticamente a ajuda dos scripts legados.
 * **Arquivos em `bin/` entram diretamente no `$PATH`:** nunca coloque arquivos de teste, helpers não executáveis ou artefatos temporários dentro de `bin/`.
 
 ## Verificação obrigatória antes de concluir alterações
 
-1. Valide sintaxe de todos os scripts Bash modificados ou criados:
+1. Execute as validações completas do repositório:
+   ```bash
+   make check
+   ```
+   *(Valida sintaxe `bash -n`, `shellcheck`, `gofmt`/`go vet` em ferramentas Go, bit `+x`, shebangs e executa `tests/*_test.sh`.)*
+2. Para uma ferramenta específica:
    ```bash
    bash -n bin/<ferramenta>
-   ```
-   *(Se `shellcheck` estiver instalado, execute-o também nos arquivos alterados.)*
-2. Crie ou atualize testes automatizados em `tests/<ferramenta>_test.sh` e execute-os:
-   ```bash
    ./tests/<ferramenta>_test.sh
    ```
 3. Verifique `--help` do script alterado e `git status` / `git diff` antes de encerrar.

@@ -1,50 +1,63 @@
 #!/bin/bash
-
-# Script setup
-set -e
-if [ "$DEBUG" ] ; then set -x ; fi
-
-# Globals
-export PROJ="$1" ZONE="$2" VM="$3"
-export YAML=$(mktemp /tmp/launch-gc-vm-XXXXXX.yaml)
-
-# Tear down
-trap "rm $YAML" KILL EXIT
+# supports: --help
+set -euo pipefail
+[[ -n "${DEBUG:-}" ]] && set -x
 
 # Helpers
-log() { echo "[launch-gc-vm] $@" ; }
+log() { echo "[launch-gc-vm] $*" >&2 ; }
 die() { log "$@" ; exit 1 ; }
-gcloud="gcloud --project=$PROJ"
-usage() { echo "Usage: launch-gc-vm.sh PROJECT_ID ZONE VM_NAME"; }
+usage() {
+	cat <<EOF
+launch-gc-vm - Start a Compute Engine VM and wait for startup completion
 
-#
-# Main
-#
-case $1 in -h|--help) usage ; exit 1;; esac
+Usage: launch-gc-vm [-h|--help] PROJECT_ID ZONE VM_NAME
+EOF
+}
+
+case "${1:-}" in
+	-h|--help)
+		usage
+		exit 0
+		;;
+esac
+
+if [ $# -lt 3 ]; then
+	usage >&2
+	exit 2
+fi
+
+# Globals
+PROJ="$1"
+ZONE="$2"
+VM="$3"
+YAML="$(mktemp /tmp/launch-gc-vm-XXXXXX.yaml)"
+trap 'rm -f "$YAML"' EXIT
+
+gcloud_cmd=(gcloud "--project=$PROJ")
 log "Launching instance $PROJ/$ZONE/$VM ..."
 
-export status="$($gcloud compute instances describe --zone=$ZONE --format="value(status)" $VM)"
+status="$("${gcloud_cmd[@]}" compute instances describe --zone="$ZONE" --format="value(status)" "$VM")"
 log "$PROJ/$ZONE/$VM: $status"
 
 if [ "$status" != "RUNNING" ]; then
-    log "Instance not running yet, starting ..."
-    $gcloud compute instances start --zone=$ZONE $VM || true
+	log "Instance not running yet, starting ..."
+	"${gcloud_cmd[@]}" compute instances start --zone="$ZONE" "$VM" || true
 fi
 
 log "Checking if startup finished..."
 count=0
 next=0
-$gcloud compute instances get-serial-port-output --zone=$ZONE $VM --format=yaml > $YAML
+"${gcloud_cmd[@]}" compute instances get-serial-port-output --zone="$ZONE" "$VM" --format=yaml > "$YAML"
 while true ; do
-	if grep "Startup finished in.*" $YAML ; then
+	if grep -q "Startup finished in.*" "$YAML" ; then
 		log "Startup completion detected"
 		break
 	fi
-	next="$(grep next $YAML | cut -f 2 -d"'")"
-	$gcloud compute instances get-serial-port-output --start=$next --zone=$ZONE $VM --format=yaml > $YAML
+	next="$(grep next "$YAML" | cut -f 2 -d"'" || true)"
+	"${gcloud_cmd[@]}" compute instances get-serial-port-output --start="$next" --zone="$ZONE" "$VM" --format=yaml > "$YAML"
 
 	count=$(( count + 1 ))
-	if [ $count -gt 30 ] ; then
+	if [ "$count" -gt 30 ] ; then
 		die "Timed out after $count attempts"
 	fi
 	log "Waiting for instance boot sequence to complete... (Reading from $next)"

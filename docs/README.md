@@ -1,31 +1,16 @@
 ## ``base64url``
 
-Uses `#!/usr/bin/env python` as interpreter
+Uses `#!/bin/sh` (Go stdlib via `go run`) as interpreter
 
 ```
-usage: base64url [-h] [--decode]
+base64url - URL-safe Base64 encoder/decoder
 
-URLsafe base 64 encoder/decoder
-
-optional arguments:
-  -h, --help    show this help message and exit
-  --decode, -d  decode instead of encode.
-```
-
-## ``benchmarkemail.py``
-
-Uses `#!/usr/bin/env python2` as interpreter
-
-```
-Usage: benchmarkemail.py [options]
+Usage:
+    base64url [-d|--decode] [-h|--help]
 
 Options:
-  -h, --help            show this help message and exit
-  -t TOKEN, --token=TOKEN
-  -m METHOD, --method=METHOD
-  -s SCRIPT, --script=SCRIPT
-  -l LIMIT, --limit=LIMIT
-  -a ACCOUNT, --account=ACCOUNT
+    -d, --decode  Decode instead of encode (reads stdin, writes stdout).
+    -h, --help    Show this help message and exit.
 ```
 
 ## ``binarr``
@@ -56,6 +41,39 @@ doesn't start with gs://, otherwise, it will be backed up to
 the provided bucket and prefix path.
 ```
 
+## ``bubble-agent``
+
+Uses `#!/bin/bash` as interpreter
+
+```
+
+bubble-agent - executa agentes de IA dentro de um sandbox bubblewrap.
+
+O host inteiro e montado somente-leitura (para o agente enxergar todas as
+ferramentas ja instaladas sem poder danifica-las) e apenas o diretorio
+corrente, mais os diretorios de estado do proprio agente, ficam com escrita.
+
+Os perfis abaixo declaram apenas o ESTADO de cada agente (caminhos que ele
+mesmo define). O local de INSTALACAO nunca e fixado: e descoberto a partir do
+executavel resolvido no PATH, seguindo symlinks, shebangs e os caminhos
+citados por wrappers em shell.
+
+Uso:
+  bubble-agent <agente> [args...]
+
+Opcionalmente, um link simbolico chamado bubble-<agente> dispensa o primeiro
+argumento: "ln -s bubble-agent ~/bin/bubble-claude" faz "bubble-claude ..."
+equivaler a "bubble-agent claude ...".
+
+Variaveis de ambiente:
+  BUBBLE_RW       caminhos extras com escrita, separados por ':'
+  BUBBLE_RO       caminhos extras somente-leitura, separados por ':'
+  BUBBLE_BIN      executavel do agente, quando nao estiver no PATH
+  BUBBLE_HOME_RO  se definido, monta todo o $HOME somente-leitura, expondo
+  BUBBLE_DEBUG    se definido, imprime a linha de comando do bwrap
+  BUBBLE_DRYRUN   se definido, imprime a linha de comando e sai sem executar
+```
+
 ## ``check-ssl``
 
 Uses `#!/bin/bash` as interpreter
@@ -68,12 +86,19 @@ Use the environment variable SSL_PORT to change the connection port
 from 443 to something else.
 ```
 
-## ``cloud-vision``
+## ``cloudbuid-emulator``
 
 Uses `#!/bin/bash` as interpreter
 
 ```
-../bin/cloud-vision ocr image-path
+cloudbuid-emulator: parse and execute cloudbuild.yaml steps.
+
+Usage: cloudbuid-emulator [-h|--help] [YAML_FILE]
+
+Where:
+	YAML_FILE is an optional alternative to ./cloudbuild.yaml
+
+	-h|--help will print this help and exit.
 ```
 
 ## ``colorscheme``
@@ -84,6 +109,37 @@ Uses `#!/bin/bash` as interpreter
 Usage: colorscheme
 
 Prints the foreground/background colors in your terminal.
+```
+
+## ``connection-troubleshooter``
+
+Uses `#!/bin/bash` as interpreter
+
+```
+connection-troubleshooter - Quick external IP, DNS, and HTTP connectivity check
+
+Usage:
+	connection-troubleshooter [HOST]
+	connection-troubleshooter [-h|--help]
+
+Arguments:
+	HOST    Target hostname to resolve and probe (default: www.google.com.br)
+
+Options:
+	-h, --help    Show this help message and exit.
+```
+
+## ``controller-mapper``
+
+Uses `#!/usr/bin/env python3` as interpreter
+
+```
+usage: controller-mapper [-h]
+
+Mapeia botões especiais de controles (Xbox/DualSense) para F12 via evdev.
+
+options:
+  -h, --help  show this help message and exit
 ```
 
 ## ``csv2html``
@@ -105,7 +161,7 @@ Usage:
 Uses `#!/bin/bash` as interpreter
 
 ```
-Use ../bin/dns-dump NAKED_DOMAIN
+Use dns-dump NAKED_DOMAIN
 
 This will print out a set of common DNS records for the given
 naked domain and the following sub-domains: www. mx.
@@ -133,17 +189,103 @@ Usage: dpkg-purge-all [-l|--list|--remove]
 		removed packages.
 ```
 
-## ``gmail``
+## ``flatpak-gen-shims``
 
-Uses `#!/usr/bin/env python2` as interpreter
+Uses `#!/usr/bin/env bash` as interpreter
 
 ```
-Usage: gmail [options]
+[flatpak-gen-shims] No config file found. Creating ~/.config/flatpak-shim-config
+Usage: flatpak-gen-shims [OPTIONS]
 
 Options:
-  -h, --help  show this help message and exit
-  -s SUBJECT  
-  -f SENDER   
+  --add <Application ID> <Custom Command>  Add or update a custom command mapping in the config file.
+  --help, -h                             Display this help message and exit.
+
+Examples:
+  flatpak-gen-shims --add com.discordapp.Discord discord
+    This adds or updates the mapping for the application ID 'com.discordapp.Discord' to use the custom command 'discord'.
+
+  flatpak-gen-shims
+    This will remove old shims, create new shims for all installed Flatpak apps, and use any custom commands defined in the config file.
+
+The configuration file is located at ~/.config/flatpak-shim-config.
+```
+
+## ``gcloud-config``
+
+Uses `#!/bin/bash` as interpreter
+
+```
+gcloud-config - Gerenciador de perfis isolados do gcloud (CLI + ADC)
+
+Uso:
+  gcloud-config <comando> [argumentos...]
+
+Comandos:
+  init [nome]
+      Inicializa ~/.config/gcloud-profiles e migra o ~/.config/gcloud atual
+      para o perfil informado (padrão: default), substituindo-o por um symlink.
+
+  create <nome> [--project ID] [--region REGIAO] [--no-login]
+      Cria um novo perfil isolado, executa "gcloud auth login --update-adc"
+      (exceto com --no-login) e aplica projeto/região opcionais.
+
+  activate <nome>
+      Troca o perfil GLOBAL ativo atualizando atomicamente ~/.config/gcloud.
+      Afeta novos terminais, IDEs, Antigravity e qualquer processo sem
+      CLOUDSDK_CONFIG definido.
+
+  use <nome | --global>
+      Ativa o perfil SOMENTE no shell atual exportando CLOUDSDK_CONFIG
+      (requer a função de shell instalada via "--configure" ou "shell-init").
+      Use "--global" (ou sem argumentos) para voltar a seguir o perfil global.
+
+  exec <nome> [--] <comando...>
+      Executa um comando pontual com CLOUDSDK_CONFIG apontando para o perfil,
+      sem alterar o perfil global nem o shell atual.
+
+  login [nome] [args...]
+      Executa "gcloud auth login --update-adc" para o perfil informado (ou
+      para o perfil efetivo atual), renovando CLI e ADC em um único login.
+
+  set-project <projeto> [--profile <nome>] [--no-quota]
+      Atualiza o projeto da CLI ("gcloud config set project") e sincroniza o
+      quota_project_id do ADC ("application-default set-quota-project") no
+      perfil efetivo atual (ou no perfil indicado por --profile).
+
+  list
+      Lista todos os perfis, destacando o global ativo (*), o override do
+      shell atual (>), conta, projeto e estado do ADC/quota_project.
+
+  current [--short]
+      Exibe o perfil efetivo atual e sua origem (shell ou global).
+
+  env [nome | --global]
+      Imprime os comandos shell (export/unset CLOUDSDK_CONFIG) para eval.
+
+  delete <nome> [--force]
+      Remove um perfil inativo (recusa remover o perfil global ou do shell).
+
+  shell-init
+      Imprime a função shell necessária para o subcomando "use".
+
+  --configure
+      Adiciona a inicialização da função shell ao ~/.bashrc.
+
+  -h, --help
+      Exibe esta ajuda.
+
+Variáveis de ambiente:
+  GCLOUD_PROFILES_DIR  Diretório dos perfis (padrão: ~/.config/gcloud-profiles)
+  GCLOUD_CONFIG_LINK   Caminho do symlink global (padrão: ~/.config/gcloud)
+```
+
+## ``git-clean-merged-branches``
+
+Uses `#!/bin/bash` as interpreter
+
+```
+git-clean-merged-branches - no inline usage text available (see bin/git-clean-merged-branches)
 ```
 
 ## ``grep-my-tar``
@@ -164,14 +306,13 @@ when the keyword matches.
 Uses `#!/bin/bash` as interpreter
 
 ```
-jardiff 1.0 - Copyright (C) 2013 Ronoaldo JLP
+$PROGRAM $VERSION - Copyright (C) 2013 $AUTHOR
 Displays diferences in two jar/zip files.
 
-Use jardiff jar1 jar2
+Use $PROGRAM jar1 jar2
 
 Examples:
 	jardiff commons-collections-3.2.jar commons-collections-3.2.1.jar
-
 ```
 
 ## ``kernelbuild``
@@ -179,7 +320,7 @@ Examples:
 Uses `#!/bin/bash` as interpreter
 
 ```
-Usage ../bin/kernelbuild [OPTIONS]
+Usage kernelbuild [OPTIONS]
 
 Where OPTIONS can be:
 	--kernel-version|-k
@@ -199,69 +340,22 @@ Where OPTIONS can be:
 		Prints this help and ext
 ```
 
-## ``launch-gc-vm.sh``
+## ``launch-gc-vm``
 
 Uses `#!/bin/bash` as interpreter
 
 ```
-Usage: launch-gc-vm.sh PROJECT_ID ZONE VM_NAME
+launch-gc-vm - Start a Compute Engine VM and wait for startup completion
+
+Usage: launch-gc-vm [-h|--help] PROJECT_ID ZONE VM_NAME
 ```
 
-## ``maven-alternate-settings``
+## ``livestream``
 
-Uses `#!/bin/bash` as interpreter
-
-```
-Use maven-alternate-settings --set suffix-or-name | --list
-```
-
-## ``maven-search``
-
-Uses `#!/usr/bin/env python2` as interpreter
+Uses `#!/usr/bin/bash` as interpreter
 
 ```
-Usage: maven-search TERM [TERM..]
-```
-
-## ``p2-install``
-
-Uses `#!/bin/bash` as interpreter
-
-```
-p2-install - Eclipse Feature Install Script
-Copyright 2011-2012 (C) Ronoaldo JPL <ronoaldo@gmail.com>
-
-Usage p2-install [OPTIONS]
-
-Where [OPTINOS] can be:
-
-  -e|--eclipse		Path to the eclipse binary
-  -r|--repository	Add a repository to be used when installing
-  -f|--features		Add a feature to the install queue
-  -D|--defaults		Includes the default features and repositories
-  -i|--install		Install the features in the queue
-  -d|--discover		Discover the repositories for feature groups available for
-			instalation
-
-Default update sites:
-http://download.eclipse.org/releases/juno/
-http://dl.google.com/eclipse/plugin/4.2
-http://mercurialeclipse.eclipselabs.org.codespot.com/hg.wiki/update_site/stable
-http://www.apache.org/dist/ant/ivyde/updatesite/
-http://download.jboss.org/jbosstools/updates/m2eclipse-wtp/
-http://download.eclipse.org/technology/m2e/releases/
-
-Default features to install:
-com.google.gdt.eclipse.suite.e42.feature.feature.group
-com.google.appengine.eclipse.sdkbundle.feature.feature.group
-com.google.gwt.eclipse.sdkbundle.e42.feature.feature.group
-mercurialeclipse.feature.group
-org.apache.ivy.feature.feature.group
-org.apache.ivyde.feature.feature.group
-org.maven.ide.eclipse.wtp.feature.feature.group
-org.eclipse.m2e.feature.feature.group
-org.eclipse.m2e.logback.feature.feature.group
-org.sonatype.m2e.mavenarchiver.feature.feature.group	
+livestream - no inline usage text available (see bin/livestream)
 ```
 
 ## ``path-manager``
@@ -299,16 +393,6 @@ Uses `#!/bin/bash` as interpreter
 Usage: random-key [KEY-SIZE]
 ```
 
-## ``record-window``
-
-Uses `#!/bin/bash` as interpreter
-
-```
-Records a window by selecting it with xwininfo.
-
-Usage record-window [--gif] file.mp4
-```
-
 ## ``replicate``
 
 Uses `#!/bin/bash` as interpreter
@@ -329,10 +413,9 @@ Where:
 Uses `#!/bin/bash` as interpreter
 
 ```
-Unknown option: '--help'
-s3-repository - Debian Repository on S3 (version 1.0)
+$(basename $0) - Debian Repository on S3 (version $VERSION)
 
-Usage 0 [OPTIONS]
+Usage $(basename 0) [OPTIONS]
 
 OPTIONS can be one of:
 
@@ -354,58 +437,19 @@ OPTIONS can be one of:
 
     -s|--sync
         Synchronize the S3 bucket with the local repository
-            (local=/var/tmp/s3-repository/debian => bucket=)
+            (local=$REPODIR => bucket=$BUCKET_NAME)
 
     -p|--purge-remote
         Like --sync, but removes files on remote server
         that aren't present locally. Use with caution!
-
 ```
 
-## ``screencast``
+## ``show-cert``
 
-Uses `#!/bin/bash` as interpreter
-
-```
-Simple video screencast recording tool
-
-Usage:
-
-screencast [--no-camera|-n]
-
-	--no-camera|-n
-		Do not open video from /dev/video0 device.
-
-	--no-audio|-m
-		Do not record audio file.
-
-	--audio-source
-		Use the specified audio as source.
-		Should be a pulse source name from
-		'pactl list sources'.
-[I] Cleaning up ...
-[I] See log output for details at /tmp/screencast-20211202-182458.mkv.log
-```
-
-## ``split-monitor``
-
-Uses `#!/bin/bash` as interpreter
+Uses `#!/usr/bin/bash` as interpreter
 
 ```
-Usage: split-monitor LAYOUT
-
-Where LAYOUT can be one of:
-	1x1: resets to a single split
-	2x1: split the screen in half
-	3x1: split the screen in three parts
-```
-
-## ``virtual-monitors``
-
-Uses `#!/bin/bash` as interpreter
-
-```
-Usage virtual-monitors SCREEN_COUNT COMMAND
+show-cert - no inline usage text available (see bin/show-cert)
 ```
 
 ## ``wpa-connect``
@@ -413,11 +457,11 @@ Usage virtual-monitors SCREEN_COUNT COMMAND
 Uses `#!/bin/bash` as interpreter
 
 ```
-wpa-connect - cli wpa connection tool
+$(basename $0) - cli wpa connection tool
 
 Usage
-wpa-connect --ssid SSID --wpa-psk PASS --up
-wpa-connect --down
+$(basename $0) --ssid SSID --wpa-psk PASS --up
+$(basename $0) --down
 
 	--ssid
 		wifi SSID
@@ -427,22 +471,19 @@ wpa-connect --down
 		brings interface up
 	--down
 		brings interface down
-
-```
-
-## ``youtube-stream``
-
-Uses `#!/bin/bash` as interpreter
-
-```
-Usage: youtube-stream STREAM_KEY
 ```
 
 ## ``zipit``
 
-Uses `#!/usr/bin/env python2` as interpreter
+Uses `#!/bin/sh` (Go stdlib via `go run`) as interpreter
 
 ```
-Usage zipit filename.zip directory
+zipit - Create a zip archive from a directory
+
+Usage:
+    zipit <filename.zip> <directory>
+
+Options:
+    -h, --help    Show this help message and exit.
 ```
 

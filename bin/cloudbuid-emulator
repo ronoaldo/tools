@@ -1,23 +1,14 @@
 #!/bin/bash
-set -e
-[[ -n "${DEBUG}" ]] && set -x
+# supports: --help
+set -euo pipefail
+[[ -n "${DEBUG:-}" ]] && set -x
 
 # TODO: check dependencies installed: yq
 
 # Helpers
-HOME=$(mktemp -d)
-export HOME
-
-DOCKER="docker run --rm -v \
-	${PWD}:/workspace -v ${HOME}:/home/builder \
-	-e HOME=/home/builder --user=$(id -u) --workdir=/workspace"
-export DOCKER
-
-YAML="${1:-./cloudbuild.yaml}"
-export YAML
-
-fatal() { echo "cloudbuild.sh: fatal error: $*" ; exit 1; }
+fatal() { echo "cloudbuid-emulator: fatal error: $*" >&2 ; exit 1; }
 usage() {
+	local cmd
 	cmd="$(basename "$0")"
 	cat <<EOF
 $cmd: parse and execute cloudbuild.yaml steps.
@@ -31,16 +22,30 @@ Where:
 EOF
 }
 
+case "${1:-}" in
+	-h|--help) usage ; exit 0 ;;
+esac
+
+YAML="${1:-./cloudbuild.yaml}"
+export YAML
+
 # Sanity check
 [[ -f "${YAML}" ]] || fatal "${YAML} not found"
-case "$*" in --help|-h) usage ; exit 1 ;; esac
 
-# Parse cloudbuild.yqml and call docker for each step
+BUILDER_HOME="$(mktemp -d)"
+trap 'rm -rf "${BUILDER_HOME}"' EXIT
+
+DOCKER="docker run --rm -v \
+	${PWD}:/workspace -v ${BUILDER_HOME}:/home/builder \
+	-e HOME=/home/builder --user=$(id -u) --workdir=/workspace"
+export DOCKER
+
+# Parse cloudbuild.yaml and call docker for each step
 STEP=0
 DEFAULT_IFS="${IFS}"
 while read -r IMAGE ENTRYPOINT ARGS ; do
 	STEP=$((STEP + 1))
-	IFS="${DEFAULT_IFS}";
+	IFS="${DEFAULT_IFS}"
 	
 	echo ">>>>>> STEP #${STEP}"
 	echo
@@ -58,12 +63,11 @@ while read -r IMAGE ENTRYPOINT ARGS ; do
 	echo
 done < <(
 	paste --delimiters="\t" \
-	<(yq -r '.steps[].name' cloudbuild.yaml) \
-	<(yq -r '("--entrypoint=" + .steps[].entrypoint)' cloudbuild.yaml) \
-	<(yq -r '.steps[].args|join(" ")' cloudbuild.yaml)
+	<(yq -r '.steps[].name' "${YAML}") \
+	<(yq -r '("--entrypoint=" + .steps[].entrypoint)' "${YAML}") \
+	<(yq -r '.steps[].args|join(" ")' "${YAML}")
 )
 
 echo
 echo "Execution finished with ${STEP} steps"
-echo "Home state preserved at ${HOME}"
 echo

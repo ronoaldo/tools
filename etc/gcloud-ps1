@@ -46,7 +46,7 @@ _GRAY="\033[1;30m"
 _BRED="\033[1;31m"
 
 # Default user color is green, root is red
-_USR_COLOR="${_GREEN}" ; [ `id -u` == 0 ] && _USR_COLOR="${_BRED}"
+_USR_COLOR="${_GREEN}" ; [ "$(id -u)" -eq 0 ] && _USR_COLOR="${_BRED}"
 
 function __gcloud_ps1() {
         proj="$(__get_gcloud_config_property core project)"
