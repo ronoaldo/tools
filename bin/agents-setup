@@ -1,0 +1,199 @@
+#!/bin/bash
+# supports: --help
+#
+# agents-setup - Configura de forma segura ~/.agents (e harnesses opcionais)
+# apontando via symlink para etc/agents neste repositório.
+#
+# Copyright 2026 Ronoaldo JLP (http://www.ronoaldo.net)
+# Licensed under the Apache License, Version 2.0.
+
+set -euo pipefail
+
+SCRIPT_PATH="$(readlink -f "$0")"
+REPO_DIR="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
+AGENTS_SOURCE_DIR="${AGENTS_SOURCE_DIR:-$REPO_DIR/etc/agents}"
+
+DRY_RUN=0
+WITH_HARNESSES=0
+ACTION="install"
+
+log() {
+	echo "agents-setup: $*" >&2
+}
+
+die() {
+	echo "agents-setup: erro: $*" >&2
+	exit 1
+}
+
+usage() {
+	cat <<'EOF'
+agents-setup - Configura symlinks seguros para etc/agents em ~/.agents
+
+Uso:
+  agents-setup [install] [--harnesses] [--dry-run]
+  agents-setup status
+  agents-setup [-h|--help]
+
+Comandos:
+  install       Cria o symlink ~/.agents -> <repo>/etc/agents (padrão).
+                Se ~/.agents já existir e não for o symlink esperado,
+                faz backup com timestamp antes de substituir.
+  status        Exibe o estado atual de ~/.agents e dos harnesses conhecidos.
+
+Opções:
+  --harnesses   Também configura symlinks dos harnesses globais apontando
+                para ~/.agents/AGENTS.md:
+                  - ~/.gemini/GEMINI.md
+                  - ~/.config/opencode/AGENTS.md
+                  - ~/.claude/CLAUDE.md
+  -n, --dry-run Simula as alterações sem modificar arquivos ou diretórios.
+  -h, --help    Exibe esta ajuda e sai com código 0.
+EOF
+}
+
+resolve_path() {
+	local p="$1"
+	readlink -f "$p" 2>/dev/null || printf '%s\n' "$p"
+}
+
+next_backup_path() {
+	local base="$1"
+	local ts candidate n
+	ts="$(date +%Y%m%d-%H%M%S)"
+	candidate="${base}.bak.${ts}"
+	n=1
+	while [ -e "$candidate" ] || [ -L "$candidate" ]; do
+		candidate="${base}.bak.${ts}.${n}"
+		n=$((n + 1))
+	done
+	printf '%s\n' "$candidate"
+}
+
+safe_symlink() {
+	local target="$1"
+	local link_path="$2"
+	local parent_dir backup_path current_resolved target_resolved
+
+	target_resolved="$(resolve_path "$target")"
+
+	if [ -L "$link_path" ]; then
+		current_resolved="$(resolve_path "$link_path")"
+		if [ "$current_resolved" = "$target_resolved" ] && [ -e "$link_path" ]; then
+			log "OK (já configurado): $link_path -> $target"
+			return 0
+		fi
+	fi
+
+	if [ -e "$link_path" ] || [ -L "$link_path" ]; then
+		backup_path="$(next_backup_path "$link_path")"
+		if [ "$DRY_RUN" -eq 1 ]; then
+			log "[dry-run] backup: $link_path -> $backup_path"
+		else
+			mv "$link_path" "$backup_path"
+			log "Backup criado: $backup_path"
+		fi
+	fi
+
+	parent_dir="$(dirname "$link_path")"
+	if [ ! -d "$parent_dir" ]; then
+		if [ "$DRY_RUN" -eq 1 ]; then
+			log "[dry-run] mkdir -p $parent_dir"
+		else
+			mkdir -p "$parent_dir"
+		fi
+	fi
+
+	if [ "$DRY_RUN" -eq 1 ]; then
+		log "[dry-run] ln -s $target $link_path"
+	else
+		ln -s "$target" "$link_path"
+		log "Symlink criado: $link_path -> $target"
+	fi
+}
+
+print_link_status() {
+	local label="$1"
+	local link_path="$2"
+	local expected_target="$3"
+	local actual_target resolved_actual resolved_expected
+
+	if [ -L "$link_path" ]; then
+		actual_target="$(readlink "$link_path")"
+		resolved_actual="$(resolve_path "$link_path")"
+		resolved_expected="$(resolve_path "$expected_target")"
+		if [ ! -e "$link_path" ]; then
+			printf '%-28s %s (symlink quebrado -> %s)\n' "$label" "$link_path" "$actual_target"
+		elif [ "$resolved_actual" = "$resolved_expected" ]; then
+			printf '%-28s %s -> %s [OK]\n' "$label" "$link_path" "$actual_target"
+		else
+			printf '%-28s %s -> %s [outro destino]\n' "$label" "$link_path" "$actual_target"
+		fi
+	elif [ -e "$link_path" ]; then
+		printf '%-28s %s [arquivo/diretório local]\n' "$label" "$link_path"
+	else
+		printf '%-28s %s [ausente]\n' "$label" "$link_path"
+	fi
+}
+
+cmd_status() {
+	local agents_dir="$HOME/.agents"
+	local agents_md="$agents_dir/AGENTS.md"
+
+	print_link_status "agents-dir" "$agents_dir" "$AGENTS_SOURCE_DIR"
+	print_link_status "gemini" "$HOME/.gemini/GEMINI.md" "$agents_md"
+	print_link_status "opencode" "$HOME/.config/opencode/AGENTS.md" "$agents_md"
+	print_link_status "claude" "$HOME/.claude/CLAUDE.md" "$agents_md"
+}
+
+cmd_install() {
+	local agents_dir="$HOME/.agents"
+	local agents_md="$agents_dir/AGENTS.md"
+
+	[ -d "$AGENTS_SOURCE_DIR" ] || die "diretório de origem não encontrado: $AGENTS_SOURCE_DIR"
+	[ -f "$AGENTS_SOURCE_DIR/AGENTS.md" ] || die "arquivo AGENTS.md não encontrado em: $AGENTS_SOURCE_DIR"
+
+	safe_symlink "$AGENTS_SOURCE_DIR" "$agents_dir"
+
+	if [ "$WITH_HARNESSES" -eq 1 ]; then
+		safe_symlink "$agents_md" "$HOME/.gemini/GEMINI.md"
+		safe_symlink "$agents_md" "$HOME/.config/opencode/AGENTS.md"
+		safe_symlink "$agents_md" "$HOME/.claude/CLAUDE.md"
+	fi
+}
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		-h|--help)
+			usage
+			exit 0
+			;;
+		install)
+			ACTION="install"
+			;;
+		status|--status)
+			ACTION="status"
+			;;
+		--harnesses)
+			WITH_HARNESSES=1
+			;;
+		-n|--dry-run)
+			DRY_RUN=1
+			;;
+		*)
+			echo "agents-setup: opção ou comando inválido: $1" >&2
+			usage >&2
+			exit 2
+			;;
+	esac
+	shift
+done
+
+case "$ACTION" in
+	install)
+		cmd_install
+		;;
+	status)
+		cmd_status
+		;;
+esac

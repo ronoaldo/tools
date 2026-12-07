@@ -24,7 +24,7 @@ lint:
 		bash -n "$$f"; \
 	done; \
 	if command -v shellcheck >/dev/null 2>&1; then \
-		shellcheck -S warning bin/gcloud-config bin/cloudbuid-emulator bin/connection-troubleshooter bin/launch-gc-vm docs/gen etc/gcloud-ps1 tests/*_test.sh; \
+		shellcheck -S warning bin/agents-setup bin/gcloud-config bin/cloudbuid-emulator bin/connection-troubleshooter bin/launch-gc-vm docs/gen etc/gcloud-ps1 tests/*_test.sh; \
 	else \
 		echo "shellcheck not installed; skipping shellcheck" >&2; \
 	fi

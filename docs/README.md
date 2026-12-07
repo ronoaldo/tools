@@ -1,3 +1,31 @@
+## ``agents-setup``
+
+Uses `#!/bin/bash` as interpreter
+
+```
+agents-setup - Configura symlinks seguros para etc/agents em ~/.agents
+
+Uso:
+  agents-setup [install] [--harnesses] [--dry-run]
+  agents-setup status
+  agents-setup [-h|--help]
+
+Comandos:
+  install       Cria o symlink ~/.agents -> <repo>/etc/agents (padrão).
+                Se ~/.agents já existir e não for o symlink esperado,
+                faz backup com timestamp antes de substituir.
+  status        Exibe o estado atual de ~/.agents e dos harnesses conhecidos.
+
+Opções:
+  --harnesses   Também configura symlinks dos harnesses globais apontando
+                para ~/.agents/AGENTS.md:
+                  - ~/.gemini/GEMINI.md
+                  - ~/.config/opencode/AGENTS.md
+                  - ~/.claude/CLAUDE.md
+  -n, --dry-run Simula as alterações sem modificar arquivos ou diretórios.
+  -h, --help    Exibe esta ajuda e sai com código 0.
+```
+
 ## ``base64url``
 
 Uses `#!/bin/sh` (Go stdlib via `go run`) as interpreter

@@ -20,6 +20,11 @@ source ~/.bashrc
   gcloud-config --configure
   source ~/.bashrc
   ```
+* **Setup global de agentes (`~/.agents` -> `etc/agents`):**
+  ```bash
+  agents-setup              # cria symlink ~/.agents com backup seguro se já existir
+  agents-setup --harnesses  # também vincula Gemini, OpenCode e Claude
+  ```
 * **Prompt com conta/projeto ativo do `gcloud` (compatível com `CLOUDSDK_CONFIG`):**
   ```bash
   echo 'source "$HOME/workspace/tools/etc/gcloud-ps1"' >> ~/.bashrc
@@ -28,7 +33,7 @@ source ~/.bashrc
 ## Estrutura do repositório
 
 * `bin/` — Scripts e utilitários executáveis (sem sufixo de extensão) adicionados ao `$PATH`.
-* `etc/` — Arquivos de configuração e dotfiles (`gcloud-ps1`, `vimrc`, `editorconfig`, `aws-cli-alias`, `xresources/`).
+* `etc/` — Arquivos de configuração e dotfiles (`agents/`, `gcloud-ps1`, `vimrc`, `editorconfig`, `aws-cli-alias`, `xresources/`).
 * `tests/` — Suítes de testes automatizados executadas em diretórios temporários isolados.
 * `docs/` — Documentação de referência das ferramentas (ver [docs/README.md](./docs/README.md)).
 * `third_party/` — Submódulos externos (`xclipsync`).
@@ -45,6 +50,7 @@ Execute `<ferramenta> --help` para ver o uso detalhado de cada comando.
 * `s3-repository` — Gerenciamento de repositório Debian hospedado em S3.
 
 ### Agentes, Shell & Sistema
+* `agents-setup` — Configura de forma segura `~/.agents` (e harnesses opcionais) via symlink para `etc/agents/`.
 * `bubble-agent` — Executa agentes de IA (`claude`, `agy`, `gemini`, etc.) em sandbox `bubblewrap` com host somente-leitura.
 * `path-manager` — Gerenciador simples e deduplicado de entradas do `$PATH` via `~/.path`.
 * `flatpak-gen-shims` — Gera shims no `$PATH` para aplicativos Flatpak.

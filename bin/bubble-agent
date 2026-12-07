@@ -197,7 +197,7 @@ escaping_symlinks() {
 			"$base"/*) continue ;;
 			esac
 			echo "$target"
-		done < <(find "$base" -maxdepth 2 -type l 2>/dev/null)
+		done < <(find -H "$base" -maxdepth 2 -type l 2>/dev/null)
 	done
 }
 
@@ -314,9 +314,9 @@ CURRENT_DIR="$(pwd)"
 is_rw_path() {
 	local rw
 	for rw in "${RW_PATHS[@]}" "$CURRENT_DIR"; do
-		if [ "$1" = "$rw" ]; then
-			return 0
-		fi
+		case "$1" in
+		"$rw" | "$rw"/*) return 0 ;;
+		esac
 	done
 	return 1
 }
@@ -338,7 +338,7 @@ done
 # Symlinks que escapam dos caminhos de estado precisam do alvo montado.
 while IFS= read -r path; do
 	if [ -n "$path" ]; then RO_PATHS+=("$path"); fi
-done < <(escaping_symlinks "${RW_PATHS[@]}")
+done < <(escaping_symlinks "${RW_PATHS[@]}" "$HOME/.agents")
 
 # Deduplica preservando nomes com espaco.
 mapfile -t RO_PATHS < <(printf '%s\n' "${RO_PATHS[@]}" | sort -u)
